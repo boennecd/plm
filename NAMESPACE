@@ -281,6 +281,7 @@ if(getRversion() >= "3.6.0") {S3method(dplyr::arrange, pdata.frame)}
 if(getRversion() >= "3.6.0") {S3method(dplyr::arrange, pindex)}
 import(Formula)
 importFrom(MASS,ginv)
+importFrom(Rcpp,evalCpp)
 importFrom(Rdpack,reprompt)
 importFrom(bdsmatrix,bdsmatrix)
 importFrom(collapse,GRP)
@@ -351,3 +352,4 @@ importFrom(stats,var)
 importFrom(stats,vcov)
 importFrom(stats,weighted.mean)
 importFrom(zoo,index)
+useDynLib(plm, .registration = TRUE)

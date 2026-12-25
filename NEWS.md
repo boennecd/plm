@@ -9,7 +9,12 @@ subtitle: plm - Linear Models for Panel Data - A set of estimators and tests for
 
 # Changes relative to current CRAN version 2.6-7
 
-* (none so far)
+* `pldv()` uses `quadLik` for random-effects models. Fixed Gauss-Hermite
+  quadrature remains the default. Set `adaptive = TRUE` to adapt the nodes
+  for each individual. Set `genz.level` to use Genz-Keister quadrature
+  with either fixed or adaptive nodes. The package now requires R 4.4 or later.
+* `pldv()` now computes the random-effects gradient for upper-censored
+  observations and avoids likelihood underflow for long panels.
 
 
 # 2.6-7

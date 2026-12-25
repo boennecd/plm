@@ -18,7 +18,9 @@ pldv(
   upper = +Inf,
   objfun = c("lsq", "lad"),
   sample = c("cens", "trunc"),
-  ...
+  ...,
+  adaptive = FALSE,
+  genz.level = NULL
 )
 }
 \arguments{
@@ -37,7 +39,9 @@ estimated,}
 
 \item{index}{the indexes, see \code{\link[=pdata.frame]{pdata.frame()}},}
 
-\item{R}{the number of points for the gaussian quadrature,}
+\item{R}{A positive integer that sets the number of Gauss-Hermite nodes
+for \code{model = "random"}. The default is 20. If you set \code{genz.level},
+\code{pldv} ignores \code{R}.}
 
 \item{start}{a vector of starting values,}
 
@@ -57,38 +61,56 @@ of the residuals),}
 \code{"trunc"} for a truncated sample,}
 
 \item{\dots}{further arguments.}
+
+\item{adaptive}{For \code{model = "random"}, use adaptive quadrature if \code{TRUE}.
+The default is \code{FALSE}.}
+
+\item{genz.level}{For \code{model = "random"}, use a Genz-Keister level from
+1 to 16. The default (\code{NULL}) selects Gauss-Hermite quadrature.
+A level specifies a rule, not the number of nodes.}
 }
 \value{
 For \code{model = "fd"}, an object of class \code{c("plm", "panelmodel")}, for
 \code{model = "random"} and \code{model = "pooling"} an object of class \code{c("maxLik", "maxim")}.
 }
 \description{
-Fixed and random effects estimators for truncated or censored
-limited dependent variable
+Fit a first-difference, pooled or random-effects model to panel data
+with a limited dependent variable.
 }
 \details{
-\code{pldv} computes two kinds of models: a LSQ/LAD estimator for the
-first-difference model (\code{model = "fd"}) and a maximum likelihood estimator
-with an assumed normal distribution for the individual effects
-(\code{model = "random"} or \code{"pooling"}).
+For \code{model = "fd"}, \code{pldv} minimizes the sum of squared or absolute
+deviations. For \code{model = "pooling"} and \code{model = "random"},
+\code{pldv} uses \code{\link[maxLik:maxLik]{maxLik::maxLik()}} for maximum likelihood estimation.
 
-For maximum-likelihood estimations, \code{pldv} uses internally function
-\code{\link[maxLik:maxLik]{maxLik::maxLik()}} (from package \CRANpkg{maxLik}).
+For \code{model = "random"}, \code{pldv} integrates over a normal individual effect
+with the quadrature rules from \code{quadLik}. The default is fixed Gauss-Hermite
+quadrature. Set \code{adaptive = TRUE} to center the nodes at each individual's
+posterior mode and scale them with the local curvature.
+
+Set \code{genz.level} to use Genz-Keister quadrature with fixed or adaptive
+nodes. Some levels have negative weights. If the integral is nonpositive,
+the optimizer rejects that parameter vector. Check convergence and compare
+the estimates with a higher-order Gauss-Hermite fit.
 }
 \examples{
 ## as these examples take a bit of time, do not run them automatically
 \dontrun{
 data("Donors", package = "pder")
-library("plm")
-pDonors <- pdata.frame(Donors, index = "id")
+library(package = "plm")
+pDonors <- pdata.frame(x = Donors, index = "id")
 
 # replicate Landry/Lange/List/Price/Rupp (2010), online appendix, table 5a, models A and B
-modA <- pldv(donation ~ treatment +  prcontr, data = pDonors,
+modA <- pldv(formula = donation ~ treatment +  prcontr, data = pDonors,
             model = "random", method = "bfgs")
-summary(modA)
-modB <- pldv(donation ~ treatment * prcontr - prcontr, data = pDonors,
+summary(object = modA)
+modB <- pldv(formula = donation ~ treatment * prcontr - prcontr, data = pDonors,
             model = "random", method = "bfgs")
-summary(modB)
+summary(object = modB)
+
+# Use adaptive Gauss-Hermite or fixed or adaptive Genz-Keister quadrature.
+update(object = modA, adaptive = TRUE)
+update(object = modA, genz.level = 16L)
+update(object = modA, genz.level = 16L, adaptive = TRUE)
 }
 
 }
