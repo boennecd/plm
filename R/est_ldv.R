@@ -6,9 +6,17 @@
 #' For `model = "fd"`, `pldv` minimizes the sum of squared or absolute
 #' deviations. For `model = "pooling"` and `model = "random"`,
 #' `pldv` uses [maxLik::maxLik()] for maximum likelihood estimation.
-#' For `model = "random"`, install the `quadLik` package. This model uses
-#' [quadLik::hermite_rule()] to integrate over the normal individual effect.
-#' 
+#'
+#' For `model = "random"`, `pldv` integrates over a normal individual effect
+#' with the quadrature rules from `quadLik`. The default is fixed Gauss-Hermite
+#' quadrature. Set `adaptive = TRUE` to center the nodes at each individual's
+#' posterior mode and scale them with the local curvature.
+#'
+#' Set `genz.level` to use Genz-Keister quadrature with fixed or adaptive
+#' nodes. Some levels have negative weights. If the integral is nonpositive,
+#' the optimizer rejects that parameter vector. Check convergence and compare
+#' the estimates with a higher-order Gauss-Hermite fit.
+#'
 #' @aliases pldv
 #' @param formula a symbolic description for the model to be
 #'     estimated,
@@ -19,7 +27,13 @@
 #' @param model one of `"fd"`, `"random"`, or `"pooling"`,
 #' @param index the indexes, see [pdata.frame()],
 #' @param R A positive integer that sets the number of Gauss-Hermite nodes
-#'     for `model = "random"`. The default is 20. The other models ignore `R`.
+#'     for `model = "random"`. The default is 20. If you set `genz.level`,
+#'     `pldv` ignores `R`.
+#' @param adaptive For `model = "random"`, use adaptive quadrature if `TRUE`.
+#'     The default is `FALSE`.
+#' @param genz.level For `model = "random"`, use a Genz-Keister level from
+#'     1 to 16. The default (`NULL`) selects Gauss-Hermite quadrature.
+#'     A level specifies a rule, not the number of nodes.
 #' @param start a vector of starting values,
 #' @param lower the lower bound for the censored/truncated dependent
 #'     variable,
@@ -37,6 +51,8 @@
 #'  `model = "random"` and `model = "pooling"` an object of class `c("maxLik", "maxim")`.
 #'  
 #' @export
+#' @useDynLib plm, .registration = TRUE
+#' @importFrom Rcpp evalCpp
 #' @importFrom maxLik maxLik
 #' @author Yves Croissant
 #' @references
@@ -58,6 +74,11 @@
 #' modB <- pldv(formula = donation ~ treatment * prcontr - prcontr, data = pDonors,
 #'             model = "random", method = "bfgs")
 #' summary(object = modB)
+#'
+#' # Use adaptive Gauss-Hermite or fixed or adaptive Genz-Keister quadrature.
+#' update(object = modA, adaptive = TRUE)
+#' update(object = modA, genz.level = 16L)
+#' update(object = modA, genz.level = 16L, adaptive = TRUE)
 #' }
 #' 
 # 
@@ -67,7 +88,8 @@
 pldv <- function(formula, data, subset, weights, na.action,
                  model = c("fd", "random", "pooling"), index = NULL,
                  R = 20, start = NULL, lower = 0, upper = +Inf,
-                 objfun = c("lsq", "lad"), sample = c("cens", "trunc"), ...){
+                 objfun = c("lsq", "lad"), sample = c("cens", "trunc"), ...,
+                 adaptive = FALSE, genz.level = NULL){
   
 ## Due to the eval() construct with maxLik::maxLik we import maxLik::maxLik
 ## and re-export it via NAMESPACE as plm::maxLik with a minimal documentation 
@@ -189,11 +211,32 @@ pldv <- function(formula, data, subset, weights, na.action,
         
         rn <- NULL
         if (model == "random") {
-            if (!requireNamespace(package = "quadLik", quietly = TRUE)) {
-                stop("Install the 'quadLik' package to use pldv() with model = 'random'.",
-                     call. = FALSE)
+            if (!is.logical(x = adaptive) || length(x = adaptive) != 1L || is.na(x = adaptive))
+                stop("'adaptive' must be TRUE or FALSE.")
+            valid <- function(x, limit) {
+                is.numeric(x = x) && length(x = x) == 1L && is.finite(x = x) &&
+                    x >= 1 && x <= limit && x == floor(x = x)
             }
-            rn <- quadLik::hermite_rule(order = R)
+            if (is.null(x = genz.level)) {
+                if (!valid(x = R, limit = .Machine$integer.max))
+                    stop("'R' must be a positive integer.")
+                genz.level <- 0L
+            } else {
+                if (!valid(x = genz.level, limit = 16L))
+                    stop("'genz.level' must be an integer from 1 to 16.")
+                R <- 1L
+            }
+            # Subsetting a pdata.frame can interleave individuals. Group the
+            # observations for integration and restore their order for maxLik.
+            rows <- order(id, method = "radix")
+            censor <- rep.int(x = 2L, times = length(x = y))
+            censor[y == lower] <- -1L
+            censor[y > lower & y < upper] <- 0L
+            censor[y == upper] <- 1L
+            rn <- list(order = R, level = genz.level, adaptive = adaptive,
+                       rows = rows, restore = order(rows, method = "radix"),
+                       sizes = rle(x = as.integer(x = id[rows]))$lengths,
+                       censor = censor[rows])
         }
         # compute the starting values
         ls <- length(start)
@@ -253,44 +296,31 @@ lnl.tobit <- function(param, y, X, id, lower = 0, upper = +Inf, model = "pooling
     if (sigma <= 0) return(NA_real_)
     beta <- param[seq_len(length.out = K)]
     residual <- as.numeric(x = y) - as.numeric(x = X %*% beta)
-    random <- model == "random"
+    if (model == "random") {
+        result <- pldv_integrate(residual = residual[rn$rows] / sigma,
+                                 censor = rn$censor,
+                                 sizes = rn$sizes, sigma = sigma, eta = param[K + 2L],
+                                 order = rn$order, level = rn$level, adaptive = rn$adaptive)
+        lnL <- result[[1L]]
+        if (is.na(x = lnL)) return(lnL)
+        score <- result[[2L]][rn$restore, , drop = FALSE]
+        attr(lnL, "gradient") <- unname(obj = cbind(X * score[, 1L], score[, 2:3, drop = FALSE]))
+        return(lnL)
+    }
 
-    # One row per observation and one column per standard normal node.
-    shift <- if (random) param[K + 2L] * rn$x else 0
-    e <- outer(X = residual, Y = shift, FUN = "-") / sigma
-    logp <- score <- matrix(data = 0, nrow = nrow(x = X), ncol = length(x = shift))
+    # The pooled model has no individual effect to integrate.
+    e <- residual / sigma
+    logp <- score <- numeric(length = length(x = y))
     lo <- y == lower
     mid <- y > lower & y < upper
     hi <- y == upper
-    logp[lo, ] <- pnorm(q = e[lo, ], log.p = TRUE)
-    logp[mid, ] <- dnorm(x = e[mid, ], log = TRUE) - log(x = sigma)
-    logp[hi, ] <- pnorm(q = e[hi, ], lower.tail = FALSE, log.p = TRUE)
-
-    # Conditional scores for the linear predictor and residual scale.
-    score[lo, ] <- -exp(x = dnorm(x = e[lo, ], log = TRUE) - logp[lo, ])
-    score[mid, ] <- e[mid, ]
-    score[hi, ] <- exp(x = dnorm(x = e[hi, ], log = TRUE) - logp[hi, ])
-    scale <- e * score
-    scale[mid, ] <- scale[mid, ] - 1
-
-    if (random) {
-        # Integrate each individual's joint likelihood in log space. Use the
-        # same posterior node probabilities for all observations of that person.
-        joint <- rowsum(x = logp, group = id, reorder = FALSE)
-        weighted <- sweep(x = joint, MARGIN = 2L, STATS = log(x = rn$w), FUN = "+")
-        offset <- apply(X = weighted, MARGIN = 1L, FUN = max)
-        prob <- exp(x = weighted - offset)
-        total <- rowSums(x = prob)
-        lnL <- sum(offset + log(x = total))
-        group <- match(x = id, table = unique(x = id))
-        posterior <- (prob / total)[group, , drop = FALSE]
-        score <- score * posterior
-        grad <- cbind(X * rowSums(x = score), rowSums(x = scale * posterior),
-                      score %*% rn$x)
-    } else {
-        lnL <- sum(logp)
-        grad <- cbind(X * score[, 1L], scale)
-    }
-    attr(lnL, "gradient") <- unname(obj = grad) / sigma
+    logp[lo] <- pnorm(q = e[lo], log.p = TRUE)
+    logp[mid] <- dnorm(x = e[mid], log = TRUE) - log(x = sigma)
+    logp[hi] <- pnorm(q = e[hi], lower.tail = FALSE, log.p = TRUE)
+    score[lo] <- -exp(x = dnorm(x = e[lo], log = TRUE) - logp[lo])
+    score[mid] <- e[mid]
+    score[hi] <- exp(x = dnorm(x = e[hi], log = TRUE) - logp[hi])
+    lnL <- sum(logp)
+    attr(lnL, "gradient") <- unname(obj = cbind(X * score, e * score - mid)) / sigma
     lnL
 }

@@ -11,9 +11,10 @@ Authors@R: c(person(given = "Yves",      family = "Croissant",    role = c("aut"
              person(given = "Arne",      family = "Henningsen",   role = "ctb", email = "arne.henningsen@googlemail.com"),
              person(given = "Liviu",     family = "Andronic",     role = "ctb"),
              person(given = "Nina",      family = "Schoenfelder", role = "ctb"))
-Depends: R (>= 3.2.0)
-Imports: MASS, bdsmatrix, collapse (>= 1.8.9), zoo, nlme, sandwich, lattice, lmtest, maxLik, Rdpack, Formula, stats
-Suggests: AER, car, quadLik, urca, pder, texreg, knitr, rmarkdown, fixest, lfe
+Depends: R (>= 4.4.0)
+Imports: MASS, bdsmatrix, collapse (>= 1.8.9), zoo, nlme, sandwich, lattice, lmtest, maxLik, Rdpack, Formula, stats, Rcpp
+LinkingTo: quadLik, Rcpp, RcppArmadillo
+Suggests: AER, car, urca, pder, texreg, knitr, rmarkdown, fixest, lfe
 Description: A set of estimators for models and (robust) covariance matrices, and tests for panel data
              econometrics, including within/fixed effects, random effects, between, first-difference, 
              nested random effects as well as instrumental-variable (IV) and Hausman-Taylor-style models,

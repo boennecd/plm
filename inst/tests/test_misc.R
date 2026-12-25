@@ -312,7 +312,7 @@ summary(am)
 
 ##### pldv ####
 pder.avail <- if (!requireNamespace("pder", quietly = TRUE)) FALSE else TRUE
-if (pder.avail && requireNamespace(package = "quadLik", quietly = TRUE)) {
+if(pder.avail) {
 data("Donors", package = "pder")
 pDonors <- pdata.frame(Donors, index = "id")
 modA <- pldv(donation ~ treatment +  prcontr, data = pDonors,
@@ -322,9 +322,7 @@ modB <- pldv(donation ~ treatment * prcontr - prcontr, data = pDonors,
            model = "random", method = "bfgs")
 summary(modB)
 invisible(NULL)
-}
 
-if (pder.avail) {
 ## taken from ?pder::LateBudgets for FD model test
 data("LateBudgets", package = "pder")
 LateBudgets$dayslatepos <- pmax(LateBudgets$dayslate, 0)

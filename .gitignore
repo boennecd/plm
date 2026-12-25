@@ -5,3 +5,7 @@
 .Renviron
 .Rprofile
 .Rbuildignore
+
+/src/*.o
+/src/*.so
+/src/*.dll
