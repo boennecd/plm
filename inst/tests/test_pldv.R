@@ -138,3 +138,12 @@ by_row <- pldv(formula = y ~ 1, data = bounds, model = "random", R = 1,
 by_row_pool <- update(object = by_row, model = "pooling", start = c(0.5, 1))
 stopifnot(abs(x = by_row$maximum - by_row_pool$maximum) < 1e-12,
           max(abs(x = by_row$gradientObs[, 1:2] - by_row_pool$gradientObs)) < 1e-12)
+
+# A decimal representation of an irrational bound can change y == lower.
+bounds$y <- sqrt(x = 2)
+at_bound <- update(object = by_row, data = bounds, lower = sqrt(x = 2))
+at_bound_pool <- update(object = at_bound, model = "pooling", start = c(0.5, 1))
+expected <- 4 * pnorm(q = sqrt(x = 2), mean = 0.5, log.p = TRUE)
+stopifnot(abs(x = at_bound_pool$maximum - expected) < 1e-12,
+          abs(x = at_bound$maximum - expected) < 1e-12,
+          max(abs(x = at_bound$gradientObs[, 1:2] - at_bound_pool$gradientObs)) < 1e-12)

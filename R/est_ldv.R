@@ -267,16 +267,15 @@ pldv <- function(formula, data, subset, weights, na.action,
         # attributes once so pooled censoring comparisons use numeric vectors.
         y <- as.numeric(x = y)
 
-        # call to maxLik with the relevant arguments
-        argschar <- function(args){
-            paste(as.character(names(args)), as.character(args),
-                  sep= "=", collapse= ",")
-        }
         args <- list(param = "start",
                      y = "y", X = "X", id = "id", model = "model",
                      rn = "rn", lower = lower, upper = upper)
-        thefunc <- paste0("function(start) lnl.tobit", "(", argschar(args), ")")
-        maxl$logLik <- eval(parse(text = thefunc))
+        # Preserve the exact censoring bounds, including observation-specific
+        # values. Formatting them as R source can change equality comparisons.
+        maxl$logLik <- function(start) {
+            lnl.tobit(param = start, y = y, X = X, id = id, model = model,
+                      rn = rn, lower = lower, upper = upper)
+        }
         maxl$start <- start
         result <- eval(maxl, parent.frame())
         result[c('call', 'args', 'model')] <- list(cl, args, data)
