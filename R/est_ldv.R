@@ -233,8 +233,16 @@ pldv <- function(formula, data, subset, weights, na.action,
             censor[y == lower] <- -1L
             censor[y > lower & y < upper] <- 0L
             censor[y == upper] <- 1L
+            # Equal responses and design rows within an individual share
+            # every conditional likelihood term, including at adaptive nodes.
+            keys <- c(list(id[rows], as.numeric(x = y)[rows]),
+                      as.list(x = as.data.frame(x = X[rows, , drop = FALSE])))
+            groups <- collapse::GRP(X = keys, sort = FALSE, return.groups = FALSE,
+                                    call = FALSE)
+            restore <- groups$group.id[order(rows, method = "radix")]
+            rows <- rows[!duplicated(x = groups$group.id)]
             rn <- list(order = R, level = genz.level, adaptive = adaptive,
-                       rows = rows, restore = order(rows, method = "radix"),
+                       rows = rows, restore = restore, counts = groups$group.sizes,
                        sizes = rle(x = as.integer(x = id[rows]))$lengths,
                        censor = censor[rows])
         }
@@ -298,7 +306,7 @@ lnl.tobit <- function(param, y, X, id, lower = 0, upper = +Inf, model = "pooling
     residual <- as.numeric(x = y) - as.numeric(x = X %*% beta)
     if (model == "random") {
         result <- pldv_integrate(residual = residual[rn$rows] / sigma,
-                                 censor = rn$censor,
+                                 censor = rn$censor, counts = rn$counts,
                                  sizes = rn$sizes, sigma = sigma, eta = param[K + 2L],
                                  order = rn$order, level = rn$level, adaptive = rn$adaptive)
         lnL <- result[[1L]]

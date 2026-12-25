@@ -112,3 +112,20 @@ expected <- 2 * pnorm(q = 0, mean = 3000, sd = sqrt(x = 2), log.p = TRUE)
 stopifnot(length(x = extreme$maximum) == 1L,
           abs(x = extreme$maximum - expected) < 1e-7,
           all(is.finite(x = extreme$gradient)))
+
+# A zero coefficient on a unique covariate forces a separate calculation
+# for each row without changing its predictor.
+repeated <- data.frame(id = rep(x = 1:2, times = 5), time = rep(x = 1:5, each = 2),
+                       y = c(0, 1, 0, 1, 0.4, 0.6, 0.4, 0, 1, 0),
+                       x = c(1, 2, 1, 2, 1, 2, 1, 1, 1, 1), row = 1:10)
+for (adapt in c(FALSE, TRUE)) {
+    for (level in list(NULL, 10L)) {
+        reduced <- pldv(formula = y ~ x, data = repeated, model = "random",
+                        upper = 1, start = theta, method = "bfgs", iterlim = 0,
+                        adaptive = adapt, genz.level = level, R = 5L)
+        full <- update(object = reduced, formula. = y ~ x + row,
+                       start = c(theta[1:2], 0, theta[3:4]))
+        stopifnot(abs(x = reduced$maximum - full$maximum) < 1e-12,
+                  max(abs(x = reduced$gradientObs - full$gradientObs[, -3L])) < 1e-12)
+    }
+}

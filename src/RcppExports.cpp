@@ -12,26 +12,27 @@ Rcpp::Rostream<false>& Rcpp::Rcerr = Rcpp::Rcpp_cerr_get();
 #endif
 
 // pldv_integrate
-Rcpp::List pldv_integrate(Rcpp::NumericVector residual, Rcpp::IntegerVector censor, Rcpp::IntegerVector sizes, double sigma, double eta, int order, int level, bool adaptive);
-RcppExport SEXP _plm_pldv_integrate(SEXP residualSEXP, SEXP censorSEXP, SEXP sizesSEXP, SEXP sigmaSEXP, SEXP etaSEXP, SEXP orderSEXP, SEXP levelSEXP, SEXP adaptiveSEXP) {
+Rcpp::List pldv_integrate(Rcpp::NumericVector residual, Rcpp::IntegerVector censor, Rcpp::IntegerVector counts, Rcpp::IntegerVector sizes, double sigma, double eta, int order, int level, bool adaptive);
+RcppExport SEXP _plm_pldv_integrate(SEXP residualSEXP, SEXP censorSEXP, SEXP countsSEXP, SEXP sizesSEXP, SEXP sigmaSEXP, SEXP etaSEXP, SEXP orderSEXP, SEXP levelSEXP, SEXP adaptiveSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< Rcpp::NumericVector >::type residual(residualSEXP);
     Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type censor(censorSEXP);
+    Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type counts(countsSEXP);
     Rcpp::traits::input_parameter< Rcpp::IntegerVector >::type sizes(sizesSEXP);
     Rcpp::traits::input_parameter< double >::type sigma(sigmaSEXP);
     Rcpp::traits::input_parameter< double >::type eta(etaSEXP);
     Rcpp::traits::input_parameter< int >::type order(orderSEXP);
     Rcpp::traits::input_parameter< int >::type level(levelSEXP);
     Rcpp::traits::input_parameter< bool >::type adaptive(adaptiveSEXP);
-    rcpp_result_gen = Rcpp::wrap(pldv_integrate(residual, censor, sizes, sigma, eta, order, level, adaptive));
+    rcpp_result_gen = Rcpp::wrap(pldv_integrate(residual, censor, counts, sizes, sigma, eta, order, level, adaptive));
     return rcpp_result_gen;
 END_RCPP
 }
 
 static const R_CallMethodDef CallEntries[] = {
-    {"_plm_pldv_integrate", (DL_FUNC) &_plm_pldv_integrate, 8},
+    {"_plm_pldv_integrate", (DL_FUNC) &_plm_pldv_integrate, 9},
     {NULL, NULL, 0}
 };
 

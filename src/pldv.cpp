@@ -11,8 +11,9 @@ struct term {
 };
 
 term observation(double e, int censor, double log_sigma) {
+    const double log_phi = -M_LN_SQRT_2PI - 0.5 * e * e;
     if (censor == 0)
-        return {R::dnorm(e, 0, 1, true) - log_sigma, e, -1, 0};
+        return {log_phi - log_sigma, e, -1, 0};
     if (censor == 2) return {0, 0, 0, 0}; // Outside the specified bounds.
     const double lp = R::pnorm(e, 0, 1, censor < 0, true);
     const double x = censor * e;
@@ -29,7 +30,7 @@ term observation(double e, int censor, double log_sigma) {
         }
         return {lp, censor * r, -dr, censor * ddr};
     }
-    const double s = censor * std::exp(R::dnorm(e, 0, 1, true) - lp);
+    const double s = censor * std::exp(log_phi - lp);
     const double h = s * (e - s);
     return {lp, s, h, h * (e - 2 * s) - s};
 }
@@ -38,14 +39,15 @@ term observation(double e, int censor, double log_sigma) {
 // variate z. The random intercept is sd.eta * z, and a = sd.eta / sd.nu.
 struct panel : quadLik::integrand {
     const double *residual;
-    const int *censor;
+    const int *censor, *counts;
     const size_t n;
     const double a, log_sigma;
     double mode = 0, width = 1;
     mutable double offset = 0;
 
-    panel(const double *r, const int *c, size_t count, double a, double log_sigma)
-        : residual(r), censor(c), n(count), a(a), log_sigma(log_sigma) {}
+    panel(const double *r, const int *c, const int *counts, size_t count,
+          double a, double log_sigma)
+        : residual(r), censor(c), counts(counts), n(count), a(a), log_sigma(log_sigma) {}
 
     size_t n_vars() const override { return 1; }
     size_t n_out() const override { return 3 * n + 3; }
@@ -62,8 +64,8 @@ struct panel : quadLik::integrand {
             double g = -mode, information = 1;
             for (size_t i = 0; i < n; ++i) {
                 const auto t = at(i, mode);
-                g += a * t.score;
-                information -= a * a * t.curvature;
+                g += counts[i] * a * t.score;
+                information -= counts[i] * a * a * t.curvature;
             }
             if (!(information > 0) || !std::isfinite(g)) return false;
             const double step = g / information;
@@ -88,8 +90,10 @@ struct panel : quadLik::integrand {
             double dz = -z;
             for (size_t i = 0; i < n; ++i) {
                 const auto t = at(i, z);
-                lp += t.logp;
-                dz += a * t.score;
+                // Only joint quantities use multiplicities. R expands each
+                // observation score back to the original rows for maxLik.
+                lp += counts[i] * t.logp;
+                dz += counts[i] * a * t.score;
                 const double e = residual[i] - a * z;
                 double *scores = out + k + (3 + 3 * i) * count;
                 scores[0] = t.score;
@@ -116,7 +120,7 @@ struct panel : quadLik::integrand {
     // is the inverse square root of the negative log posterior curvature.
     void adjust(double *result) const {
         double third = 0;
-        for (size_t i = 0; i < n; ++i) third += at(i, mode).third;
+        for (size_t i = 0; i < n; ++i) third += counts[i] * at(i, mode).third;
         for (size_t i = 0; i < n; ++i) {
             const auto t = at(i, mode);
             const double direction[] = {1, residual[i] - a * mode, mode};
@@ -136,9 +140,11 @@ struct panel : quadLik::integrand {
 
 // [[Rcpp::export]]
 Rcpp::List pldv_integrate(Rcpp::NumericVector residual, Rcpp::IntegerVector censor,
-                          Rcpp::IntegerVector sizes, double sigma, double eta,
+                          Rcpp::IntegerVector counts, Rcpp::IntegerVector sizes,
+                          double sigma, double eta,
                           int order, int level, bool adaptive) {
-    if (residual.size() != censor.size() || order < 1 || level < 0 || level > 16)
+    if (residual.size() != censor.size() || residual.size() != counts.size() ||
+        order < 1 || level < 0 || level > 16)
         Rcpp::stop("Invalid panel or quadrature rule");
     const auto grid = level ? gaussian::cached_genz_keister(1, level) : nullptr;
     const auto gh = gaussian::hermite_rule(level ? 1 : order);
@@ -151,7 +157,7 @@ Rcpp::List pldv_integrate(Rcpp::NumericVector residual, Rcpp::IntegerVector cens
         if (size <= 0 || size > residual.size() - start || size > (INT_MAX - 3) / 3)
             Rcpp::stop("Invalid panel size");
         Rcpp::checkUserInterrupt();
-        panel p(residual.begin() + start, censor.begin() + start, size,
+        panel p(residual.begin() + start, censor.begin() + start, counts.begin() + start, size,
                 eta / sigma, std::log(sigma));
         if (adaptive && !p.adapt()) return Rcpp::List::create(NA_REAL);
         result.resize(p.n_out());
