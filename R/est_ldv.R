@@ -226,25 +226,8 @@ pldv <- function(formula, data, subset, weights, na.action,
                     stop("'genz.level' must be an integer from 1 to 16.")
                 R <- 1L
             }
-            # Subsetting a pdata.frame can interleave individuals. Group the
-            # observations for integration and restore their order for maxLik.
-            rows <- order(id, method = "radix")
-            censor <- rep.int(x = 2L, times = length(x = y))
-            censor[y == lower] <- -1L
-            censor[y > lower & y < upper] <- 0L
-            censor[y == upper] <- 1L
-            # Equal responses and design rows within an individual share
-            # every conditional likelihood term, including at adaptive nodes.
-            keys <- c(list(id[rows], as.numeric(x = y)[rows]),
-                      as.list(x = as.data.frame(x = X[rows, , drop = FALSE])))
-            groups <- collapse::GRP(X = keys, sort = FALSE, return.groups = FALSE,
-                                    call = FALSE)
-            restore <- groups$group.id[order(rows, method = "radix")]
-            rows <- rows[!duplicated(x = groups$group.id)]
-            rn <- list(order = R, level = genz.level, adaptive = adaptive,
-                       rows = rows, restore = restore, counts = groups$group.sizes,
-                       sizes = rle(x = as.integer(x = id[rows]))$lengths,
-                       censor = censor[rows])
+            rn <- pldv_rule(y = y, X = X, id = id, lower = lower, upper = upper,
+                            nodes = R, level = genz.level, adaptive = adaptive)
         }
         # compute the starting values
         ls <- length(start)
@@ -298,6 +281,43 @@ pldv <- function(formula, data, subset, weights, na.action,
 }
 
 
+pldv_rule <- function(y, X, id, lower, upper, nodes, level, adaptive) {
+    # Subsetting a pdata.frame can interleave individuals. Group observations
+    # for integration and restore their order for maxLik.
+    rows <- order(id, method = "radix")
+    keys <- c(list(as.numeric(x = y)), as.list(x = as.data.frame(x = X)))
+    type <- collapse::GRP(X = keys, sort = FALSE, return.groups = FALSE,
+                          call = FALSE)$group.id
+    # Within each individual, equal responses and design rows have the same
+    # conditional likelihood at every node, including adaptive nodes.
+    groups <- collapse::GRP(X = list(id[rows], type[rows]), sort = FALSE,
+                            return.groups = FALSE, call = FALSE)
+    restore <- groups$group.id[order(rows, method = "radix")]
+    rows <- rows[!duplicated(x = groups$group.id)]
+    sizes <- rle(x = as.integer(x = id[rows]))$lengths
+    response <- as.numeric(x = y)[rows]
+    censor <- rep.int(x = 2L, times = length(x = rows))
+    censor[response == lower] <- -1L
+    censor[response > lower & response < upper] <- 0L
+    censor[response == upper] <- 1L
+
+    # Fixed nodes also allow reuse across individuals. Store only repeated
+    # censored terms and bound the extra space by the largest panel.
+    slots <- integer(length = 0L)
+    if (!adaptive) {
+        type <- type[rows]
+        repeated <- unique(x = type[duplicated(x = type) & abs(x = censor) == 1L])
+        if (length(x = repeated)) {
+            keep <- seq_len(length.out = min(length(x = repeated), max(sizes)))
+            slots <- match(x = type, table = repeated[keep], nomatch = 0L)
+        }
+    }
+    list(order = nodes, level = level, adaptive = adaptive, rows = rows,
+         restore = restore, counts = groups$group.sizes, sizes = sizes,
+         censor = censor, slots = slots)
+}
+
+
 lnl.tobit <- function(param, y, X, id, lower = 0, upper = +Inf, model = "pooling", rn = NULL){
     K <- ncol(x = X)
     sigma <- param[K + 1L]
@@ -307,7 +327,8 @@ lnl.tobit <- function(param, y, X, id, lower = 0, upper = +Inf, model = "pooling
     if (model == "random") {
         result <- pldv_integrate(residual = residual[rn$rows] / sigma,
                                  censor = rn$censor, counts = rn$counts,
-                                 sizes = rn$sizes, sigma = sigma, eta = param[K + 2L],
+                                 sizes = rn$sizes, slots = rn$slots,
+                                 sigma = sigma, eta = param[K + 2L],
                                  order = rn$order, level = rn$level, adaptive = rn$adaptive)
         lnL <- result[[1L]]
         if (is.na(x = lnL)) return(lnL)
