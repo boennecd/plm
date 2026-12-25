@@ -9,7 +9,10 @@ subtitle: plm - Linear Models for Panel Data - A set of estimators and tests for
 
 # Changes relative to current CRAN version 2.6-7
 
-* (none so far)
+* `pldv()` now uses `quadLik` for Gauss-Hermite quadrature. Install `quadLik`
+  for random-effects models. Pooled models no longer need a quadrature package.
+* `pldv()` now computes the random-effects gradient for upper-censored
+  observations and avoids likelihood underflow for long panels.
 
 
 # 2.6-7

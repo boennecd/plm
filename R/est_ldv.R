@@ -1,15 +1,13 @@
 #' Panel estimators for limited dependent variables
 #' 
-#' Fixed and random effects estimators for truncated or censored
-#' limited dependent variable
-#' 
-#' `pldv` computes two kinds of models: a LSQ/LAD estimator for the
-#' first-difference model (`model = "fd"`) and a maximum likelihood estimator
-#' with an assumed normal distribution for the individual effects
-#' (`model = "random"` or `"pooling"`).
-#' 
-#' For maximum-likelihood estimations, `pldv` uses internally function 
-#' [maxLik::maxLik()] (from package \CRANpkg{maxLik}).
+#' Fit a first-difference, pooled or random-effects model to panel data
+#' with a limited dependent variable.
+#'
+#' For `model = "fd"`, `pldv` minimizes the sum of squared or absolute
+#' deviations. For `model = "pooling"` and `model = "random"`,
+#' `pldv` uses [maxLik::maxLik()] for maximum likelihood estimation.
+#' For `model = "random"`, install the `quadLik` package. This model uses
+#' [quadLik::hermite_rule()] to integrate over the normal individual effect.
 #' 
 #' @aliases pldv
 #' @param formula a symbolic description for the model to be
@@ -20,7 +18,8 @@
 #' @param na.action see `lm`,
 #' @param model one of `"fd"`, `"random"`, or `"pooling"`,
 #' @param index the indexes, see [pdata.frame()],
-#' @param R the number of points for the gaussian quadrature,
+#' @param R A positive integer that sets the number of Gauss-Hermite nodes
+#'     for `model = "random"`. The default is 20. The other models ignore `R`.
 #' @param start a vector of starting values,
 #' @param lower the lower bound for the censored/truncated dependent
 #'     variable,
@@ -49,16 +48,16 @@
 #' ## as these examples take a bit of time, do not run them automatically
 #' \dontrun{
 #' data("Donors", package = "pder")
-#' library("plm")
-#' pDonors <- pdata.frame(Donors, index = "id")
+#' library(package = "plm")
+#' pDonors <- pdata.frame(x = Donors, index = "id")
 #' 
 #' # replicate Landry/Lange/List/Price/Rupp (2010), online appendix, table 5a, models A and B
-#' modA <- pldv(donation ~ treatment +  prcontr, data = pDonors,
+#' modA <- pldv(formula = donation ~ treatment +  prcontr, data = pDonors,
 #'             model = "random", method = "bfgs")
-#' summary(modA)
-#' modB <- pldv(donation ~ treatment * prcontr - prcontr, data = pDonors,
+#' summary(object = modA)
+#' modB <- pldv(formula = donation ~ treatment * prcontr - prcontr, data = pDonors,
 #'             model = "random", method = "bfgs")
-#' summary(modB)
+#' summary(object = modB)
 #' }
 #' 
 # 
@@ -188,18 +187,14 @@ pldv <- function(formula, data, subset, weights, na.action,
         y <- pmodel.response(mf, model = "pooling", effect = "individual")
         id <- attr(mf, "index")[[1L]]
         
-          # The following is the only instance of statmod::gauss.quad, so check for 
-          # the package's availability. (We placed 'statmod' in 'Suggests' rather
-          # than 'Imports' so that it is not an absolutely required dependency.)
-          ## Procedure for pkg check for pkg in 'Suggests' as recommended in 
-          ## Wickham, R packages (http://r-pkgs.had.co.nz/description.html).
-          if (!requireNamespace("statmod", quietly = TRUE)) {
-            stop(paste("Function 'gauss.quad' from package 'statmod' needed for this function to work.",
-                       "Please install it, e.g., with 'install.packages(\"statmod\")"),
-                 call. = FALSE)
-          }
-        # compute the nodes and the weights for the gaussian quadrature
-        rn <- statmod::gauss.quad(R, kind = "hermite")
+        rn <- NULL
+        if (model == "random") {
+            if (!requireNamespace(package = "quadLik", quietly = TRUE)) {
+                stop("Install the 'quadLik' package to use pldv() with model = 'random'.",
+                     call. = FALSE)
+            }
+            rn <- quadLik::hermite_rule(order = R)
+        }
         # compute the starting values
         ls <- length(start)
         if (model == "pooling"){
@@ -253,139 +248,49 @@ pldv <- function(formula, data, subset, weights, na.action,
 
 
 lnl.tobit <- function(param, y, X, id, lower = 0, upper = +Inf, model = "pooling", rn = NULL){
-    compute.gradient <- TRUE
-    compute.hessian <- FALSE
-    mills <- function(x) exp(dnorm(x, log = TRUE) - pnorm(x, log.p = TRUE))
-    O <- length(y)
-    K <- ncol(X)
-    beta <- param[1L:K]
+    K <- ncol(x = X)
     sigma <- param[K + 1L]
-    Xb <- as.numeric(crossprod(t(X), beta))
-    YLO <- (y == lower)
-    YUT <- (y > lower) & (y < upper)
-    YUP <- y == upper
-    if (model == "random"){
-        R <- length(rn$nodes)
-        seta <- param[K + 2L]
-    }
-    else seta <- 0
+    if (sigma <= 0) return(NA_real_)
+    beta <- param[seq_len(length.out = K)]
+    residual <- as.numeric(x = y) - as.numeric(x = X %*% beta)
+    random <- model == "random"
 
-    f <- function(i = NA){
-        result <- numeric(length = length(y))
-        z <- if(is.na(i)) 0 else rn$nodes[i]
-        e <- (y - Xb - sqrt(2) * seta * z) / sigma
-        result[YLO] <- pnorm(  e[YLO], log.p = TRUE)
-        result[YUT] <- dnorm(  e[YUT], log = TRUE) - log(sigma)
-        result[YUP] <- pnorm(- e[YUP], log.p = TRUE)
-        result
-    }
+    # One row per observation and one column per standard normal node.
+    shift <- if (random) param[K + 2L] * rn$x else 0
+    e <- outer(X = residual, Y = shift, FUN = "-") / sigma
+    logp <- score <- matrix(data = 0, nrow = nrow(x = X), ncol = length(x = shift))
+    lo <- y == lower
+    mid <- y > lower & y < upper
+    hi <- y == upper
+    logp[lo, ] <- pnorm(q = e[lo, ], log.p = TRUE)
+    logp[mid, ] <- dnorm(x = e[mid, ], log = TRUE) - log(x = sigma)
+    logp[hi, ] <- pnorm(q = e[hi, ], lower.tail = FALSE, log.p = TRUE)
 
-    g <- function(i = NA){
-        z <- if(is.na(i)) 0 else rn$nodes[i]
-        e <- (y - Xb - sqrt(2) * seta * z) / sigma
-        mz <-  mills(e)
-        mmz <- mills(- e)
-        gradi <- matrix(0, nrow = nrow(X), ncol = ncol(X) + 1L)
-        gradi[YLO, 1L:K]   <- - mz[YLO] * X[YLO, , drop = FALSE]
-        gradi[YLO, K + 1L] <- -  e[YLO] * mz[YLO]
-        gradi[YUT, 1L:K]   <-    e[YUT] * X[YUT, , drop = FALSE]
-        gradi[YUT, K + 1L] <- - (1 - e[YUT] ^ 2)
-        gradi[YUP, 1L:K]   <-  mmz[YUP] *  X[YUP, , drop = FALSE]
-        gradi[YUP, K + 1L] <-    e[YUP] * mmz[YUP]
-        if (! is.na(i)){
-            gradi <- cbind(gradi, NA)
-            gradi[YLO, K + 2L] <- - mz[YLO] * sqrt(2) * z 
-            gradi[YUT, K + 2L] <-    e[YUT] * sqrt(2) * z 
-            gradi[YUP, K + 2L] < - mmz[YUP] * sqrt(2) * z
-        }
-        gradi / sigma
-    }
+    # Conditional scores for the linear predictor and residual scale.
+    score[lo, ] <- -exp(x = dnorm(x = e[lo, ], log = TRUE) - logp[lo, ])
+    score[mid, ] <- e[mid, ]
+    score[hi, ] <- exp(x = dnorm(x = e[hi, ], log = TRUE) - logp[hi, ])
+    scale <- e * score
+    scale[mid, ] <- scale[mid, ] - 1
 
-    h <- function(i = NA, pwnt = NULL){
-        if (is.na(i)){
-            z <- 0
-            seta <- 0
-            pw <- 1
-        }
-        else{
-            z <- rn$nodes[i]
-            pw <- pwnt[[i]]
-        }
-        e <- (y - Xb - sqrt(2) * seta * z) / sigma
-        mz <-  mills(e)
-        mmz <- mills(- e)
-        hbb <- hbs <- hss <- numeric(length = nrow(X)) # pre-allocate
-        hbb[YLO] <- - (e[YLO] + mz[YLO]) * mz[YLO]
-        hbs[YLO] <-          mz[YLO] * (1 - (e[YLO] + mz[YLO]) * e[YLO])
-        hss[YLO] <- e[YLO] * mz[YLO] * (2 - (e[YLO] + mz[YLO]) * e[YLO])
-        hbb[YUT] <- - 1
-        hbs[YUT] <- - 2 * e[YUT]
-        hss[YUT] <- (1 - 3 * e[YUT] ^ 2)
-        hbb[YUP] <- - (- e[YUP] + mmz[YUP]) * mmz[YUP]
-        hbs[YUP] <-          - mmz[YUP] * (1 + (mmz[YUP] - e[YUP]) * e[YUP])
-        hss[YUP] <- - e[YUP] * mmz[YUP] * (2 + (mmz[YUP] - e[YUP]) * e[YUP])
-        hbb <- crossprod(hbb * X * pw, X)
-        hbs <- colSums(hbs * X * pw)
-        hss <- sum(hss * pw)
-        H <- rbind(cbind(hbb, hbs), c(hbs, hss))
-        if (! is.na(i)){
-            hba <- hsa <- haa <- numeric(length = nrow(X))
-            hba[YLO] <- - (e[YLO] + mz[YLO]) * mz[YLO] * sqrt(2) * z
-            hsa[YLO] <-   mz[YLO] * sqrt(2) * z * (1 - (e[YLO] + mz[YLO]) * e[YLO])
-            haa[YLO] <- - (e[YLO] + mz[YLO]) * mz[YLO] * 2 * z ^ 2
-            hba[YUT] <- - sqrt(2) * z
-            hsa[YUT] <- - 2 * sqrt(2) * z * e[YUT]
-            haa[YUT] <- - 2 * z ^ 2
-            hba[YUP] <- - (- e[YUP] + mmz[YUP]) * mmz[YUP] * sqrt(2) * z
-            hsa[YUP] <- - mmz[YUP] * sqrt(2) * z * (1 + (- e[YUP] + mmz[YUP]) * e[YUP])
-            haa[YUP] <- - (- e[YUP] + mmz[YUP]) * mmz[YUP] * 2 * z ^ 2
-            hba <- colSums(hba * X * pw)
-            haa <- sum(haa * pw)
-            hsa <- sum(hsa * pw)
-            H <- rbind(cbind(H, c(hba, hsa)), c(hba, hsa, haa))
-        }
-        H / sigma ^ 2
+    if (random) {
+        # Integrate each individual's joint likelihood in log space. Use the
+        # same posterior node probabilities for all observations of that person.
+        joint <- rowsum(x = logp, group = id, reorder = FALSE)
+        weighted <- sweep(x = joint, MARGIN = 2L, STATS = log(x = rn$w), FUN = "+")
+        offset <- apply(X = weighted, MARGIN = 1L, FUN = max)
+        prob <- exp(x = weighted - offset)
+        total <- rowSums(x = prob)
+        lnL <- sum(offset + log(x = total))
+        group <- match(x = id, table = unique(x = id))
+        posterior <- (prob / total)[group, , drop = FALSE]
+        score <- score * posterior
+        grad <- cbind(X * rowSums(x = score), rowSums(x = scale * posterior),
+                      score %*% rn$x)
+    } else {
+        lnL <- sum(logp)
+        grad <- cbind(X * score[, 1L], scale)
     }
-    
-    if (model == "pooling"){
-        lnL <- sum(f(i = NA))
-        if (compute.gradient) attr(lnL, "gradient") <- g(i = NA)
-        if (compute.hessian)  attr(lnL, "hessian")  <- h(i = NA)
-    }
-    if (model == "random"){
-        lnPntr <- lapply(seq_len(R), function(i) f(i = i))
-        lnPnr <- lapply(lnPntr, function(x){
-            result <- tapply(x, id, sum)
-            ids <- names(result)
-            result <- as.numeric(result)
-            names(result) <- ids
-            result})
-        
-        lnPn <- lapply(seq_len(R), function(i) rn$weights[i] * exp(lnPnr[[i]]))
-        lnPn <- log(Reduce("+", lnPn)) - 0.5 * log(pi)
-        lnL <- sum(lnPn)
-        if (compute.gradient || compute.hessian){
-            glnPnr  <- lapply(seq_len(R), function(i) g(i = i))
-            pwn     <- lapply(seq_len(R), function(i) exp(lnPnr[[i]] - lnPn))
-            pwnt    <- lapply(seq_len(R), function(i) pwn[[i]][as.character(id)])
-            glnPnr2 <- lapply(seq_len(R), function(i) rn$weights[i] * pwnt[[i]]  * glnPnr[[i]])
-            gradi <- Reduce("+", glnPnr2) / sqrt(pi)
-            attr(lnL, "gradient") <- gradi
-        }
-        if (compute.hessian){
-            hlnPnr <- lapply(seq_len(R), function(i) h(i = i, pwnt = pwnt))
-            daub <- lapply(seq_len(R), function(i) apply(glnPnr[[i]], 2, tapply, id, sum) * pwn[[i]] * rn$weights[i])
-            daub <- Reduce("+", daub) / sqrt(pi)
-            DD1 <- - crossprod(daub)
-            DD2 <- lapply(seq_len(R), function(i) rn$weights[i] * hlnPnr[[i]])
-            DD2 <- Reduce("+", DD2) / sqrt(pi)
-            DD3 <- lapply(seq_len(R), function(i) rn$weights[i] * crossprod(sqrt(pwn[[i]]) * apply(glnPnr[[i]], 2, tapply, id, sum)))
-            DD3 <- Reduce("+", DD3) / sqrt(pi)
-            H <- (DD1 + DD2 + DD3) 
-            attr(lnL, "hessian") <- H
-        }
-    }
+    attr(lnL, "gradient") <- unname(obj = grad) / sigma
     lnL
 }
-
-

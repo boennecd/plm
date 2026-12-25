@@ -396,6 +396,7 @@ pwartest
 pwfdtest
 pwtest
 qij
+quadLik
 ranef
 rcl
 rda
@@ -418,7 +419,6 @@ sphericity
 splm
 ssr
 standardised
-statmod
 stringAsFactors
 suboptimal
 suml
