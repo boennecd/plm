@@ -263,6 +263,10 @@ pldv <- function(formula, data, subset, weights, na.action,
                 }
             }
         }
+        # The likelihood uses the panel index separately. Drop the pseries
+        # attributes once so pooled censoring comparisons use numeric vectors.
+        y <- as.numeric(x = y)
+
         # call to maxLik with the relevant arguments
         argschar <- function(args){
             paste(as.character(names(args)), as.character(args),
@@ -325,7 +329,7 @@ lnl.tobit <- function(param, y, X, id, lower = 0, upper = +Inf, model = "pooling
     sigma <- param[K + 1L]
     if (sigma <= 0) return(NA_real_)
     beta <- param[seq_len(length.out = K)]
-    residual <- as.numeric(x = y) - as.numeric(x = X %*% beta)
+    residual <- y - as.numeric(x = X %*% beta)
     if (model == "random") {
         result <- pldv_integrate(residual = residual[rn$rows] / sigma,
                                  censor = rn$censor, counts = rn$counts,
