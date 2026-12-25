@@ -101,3 +101,14 @@ stopifnot(fails(expr = update(object = fit, R = 0)),
           fails(expr = update(object = fit, genz.level = 0)),
           fails(expr = update(object = fit, genz.level = 2.5)),
           fails(expr = update(object = fit, genz.level = 17)))
+
+# In the far tail, the log density and log probability nearly cancel in
+# the inverse Mills ratio. With one observation per individual the marginal
+# distribution is normal with variance sd.nu^2 + sd.eta^2.
+censored <- data.frame(id = 1:2, time = 1, y = 0)
+extreme <- pldv(formula = y ~ 1, data = censored, model = "random",
+                adaptive = TRUE, start = c(3000, 1, 1), method = "bfgs", iterlim = 0)
+expected <- 2 * pnorm(q = 0, mean = 3000, sd = sqrt(x = 2), log.p = TRUE)
+stopifnot(length(x = extreme$maximum) == 1L,
+          abs(x = extreme$maximum - expected) < 1e-7,
+          all(is.finite(x = extreme$gradient)))

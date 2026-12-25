@@ -15,6 +15,20 @@ term observation(double e, int censor, double log_sigma) {
         return {R::dnorm(e, 0, 1, true) - log_sigma, e, -1, 0};
     if (censor == 2) return {0, 0, 0, 0}; // Outside the specified bounds.
     const double lp = R::pnorm(e, 0, 1, censor < 0, true);
+    const double x = censor * e;
+    if (x > 12) {
+        // Laplace's continued fraction for the inverse Mills ratio,
+        // x + 1/(x + 2/(x + ...)). Differentiate each denominator to
+        // avoid cancellation in both the curvature and its derivative.
+        double r = x, dr = 1, ddr = 0;
+        for (int k = 12; k > 0; --k) {
+            const double factor = k / (r * r);
+            ddr = factor * (2 * dr * dr / r - ddr);
+            dr = 1 - factor * dr;
+            r = x + k / r;
+        }
+        return {lp, censor * r, -dr, censor * ddr};
+    }
     const double s = censor * std::exp(R::dnorm(e, 0, 1, true) - lp);
     const double h = s * (e - s);
     return {lp, s, h, h * (e - 2 * s) - s};
