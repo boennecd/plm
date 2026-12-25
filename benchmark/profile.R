@@ -1,0 +1,35 @@
+# The native mode runs under gprofng on x86-64 Linux. Start it paused with
+# -y SIGURG. Signal 23 toggles collection after setup and before shutdown.
+args <- commandArgs(trailingOnly = TRUE)
+stopifnot(length(x = args) == 5L)
+library(package = "plm", lib.loc = args[1L])
+source(file = "benchmark/workloads.R")
+w <- workload(sample = args[2L], order = 20L, level = NULL, adaptive = args[3L] == "adaptive")
+n <- as.integer(x = args[4L])
+mode <- args[5L]
+run <- if (mode == "fit") w$fit else function() w$fn(start = w$theta)
+for (i in 1:3) invisible(run())
+invisible(gc())
+if (mode == "native") {
+    stopifnot(tools::pskill(pid = Sys.getpid(), signal = 23L))
+    for (i in seq_len(length.out = n)) run()
+    stopifnot(tools::pskill(pid = Sys.getpid(), signal = 23L))
+} else if (mode %in% c("fit", "objective")) {
+    file <- tempfile()
+    Rprof(filename = file, interval = 0.01)
+    for (i in seq_len(length.out = n)) run()
+    Rprof(filename = NULL)
+    profile <- summaryRprof(filename = file)
+    print(x = profile$sampling.time)
+    print(x = head(x = profile$by.total, n = 30))
+    print(x = head(x = profile$by.self, n = 15))
+} else if (mode == "memory") {
+    file <- tempfile()
+    Rprofmem(filename = file)
+    for (i in seq_len(length.out = n)) run()
+    Rprofmem(filename = NULL)
+    sizes <- readLines(con = file)
+    allocations <- grep(pattern = "^[0-9]+", x = sizes, value = TRUE)
+    bytes <- as.numeric(x = sub(pattern = " .*", replacement = "", x = allocations))
+    print(x = c(allocations = length(x = bytes) / n, bytes = sum(bytes) / n))
+} else stop("Choose native, fit, objective or memory.")
