@@ -129,3 +129,12 @@ for (adapt in c(FALSE, TRUE)) {
                   max(abs(x = reduced$gradientObs - full$gradientObs[, -3L])) < 1e-12)
     }
 }
+
+# The same response and predictor can be censored on just one of two rows.
+bounds <- data.frame(id = c(1, 1, 2, 2), time = c(1, 2, 1, 2), y = c(1, 1, 2, 2))
+by_row <- pldv(formula = y ~ 1, data = bounds, model = "random", R = 1,
+               lower = c(0, 1, 0, 2), start = c(0.5, 1, 0.5),
+               method = "bfgs", iterlim = 0)
+by_row_pool <- update(object = by_row, model = "pooling", start = c(0.5, 1))
+stopifnot(abs(x = by_row$maximum - by_row_pool$maximum) < 1e-12,
+          max(abs(x = by_row$gradientObs[, 1:2] - by_row_pool$gradientObs)) < 1e-12)

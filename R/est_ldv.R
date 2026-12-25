@@ -285,7 +285,13 @@ pldv_rule <- function(y, X, id, lower, upper, nodes, level, adaptive) {
     # Subsetting a pdata.frame can interleave individuals. Group observations
     # for integration and restore their order for maxLik.
     rows <- order(id, method = "radix")
-    keys <- c(list(as.numeric(x = y)), as.list(x = as.data.frame(x = X)))
+    response <- as.numeric(x = y)
+    censor <- rep.int(x = 2L, times = length(x = rows))
+    censor[response == lower] <- -1L
+    censor[response > lower & response < upper] <- 0L
+    censor[response == upper] <- 1L
+    # Observation-specific bounds can give equal responses different status.
+    keys <- c(list(response, censor), as.list(x = as.data.frame(x = X)))
     type <- collapse::GRP(X = keys, sort = FALSE, return.groups = FALSE,
                           call = FALSE)$group.id
     # Within each individual, equal responses and design rows have the same
@@ -295,11 +301,7 @@ pldv_rule <- function(y, X, id, lower, upper, nodes, level, adaptive) {
     restore <- groups$group.id[order(rows, method = "radix")]
     rows <- rows[!duplicated(x = groups$group.id)]
     sizes <- rle(x = as.integer(x = id[rows]))$lengths
-    response <- as.numeric(x = y)[rows]
-    censor <- rep.int(x = 2L, times = length(x = rows))
-    censor[response == lower] <- -1L
-    censor[response > lower & response < upper] <- 0L
-    censor[response == upper] <- 1L
+    censor <- censor[rows]
 
     # Fixed nodes also allow reuse across individuals. Store only repeated
     # censored terms and bound the extra space by the largest panel.
