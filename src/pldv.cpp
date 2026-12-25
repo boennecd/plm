@@ -62,6 +62,8 @@ struct panel : quadLik::integrand {
     // A slot identifies one response and design row across individuals.
     // The table lasts for just one evaluation at fixed parameter values.
     term node_term(size_t i, double z, size_t k, size_t count) const {
+        // Odd-order adaptive rules include the mode itself.
+        if (mode_terms && z == mode) return mode_terms[i];
         if (!slots || !slots[i]) return at(i, z);
         auto &t = cache[(slots[i] - 1) * count + k];
         if (std::isnan(t.logp)) t = at(i, z);
@@ -187,7 +189,7 @@ Rcpp::List pldv_integrate(Rcpp::NumericVector residual, Rcpp::IntegerVector cens
         if (adaptive) mode_terms.resize(size);
         panel p(residual.begin() + start, censor.begin() + start, counts.begin() + start,
                 size, eta / sigma, std::log(sigma), slots.size() ? slots.begin() + start : nullptr,
-                cache.data(), mode_terms.data());
+                cache.data(), adaptive ? mode_terms.data() : nullptr);
         if (adaptive && !p.adapt()) return Rcpp::List::create(NA_REAL);
         result.resize(p.n_out());
         if (grid) quadLik::integrate(result.data(), *grid, p, workspace);
